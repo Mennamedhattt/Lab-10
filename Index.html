@@ -1,0 +1,268 @@
+
+<title>Next-word RNN lab</title>
+<meta name="claude:search" content="Interactive student lab on next-word generation with an LSTM on Shakespeare text. Try a tokenizer, sliding windows, a parameter counter, early stopping and temperature sampling, then answer scored questions and Colab tasks. A teal and slate worksheet.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one column worksheet; each station = idea, playground, questions */
+:root{--bg:#eef2f3;--card:#fff;--fg:#16262c;--mute:#546a72;--line:#cbd7da;--accent:#0b6e6e;--soft:#d9ecea;--good:#1c7a3f;--bad:#b3362c;--on:#fff;
+--d:'Fraunces',Georgia,serif;--b:'IBM Plex Sans',system-ui,sans-serif;--m:'IBM Plex Mono',ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f191d;--card:#17252a;--fg:#e3eef0;--mute:#98b0b7;--line:#2d424a;--accent:#4fc3bd;--soft:#173b3d;--good:#6fd18e;--bad:#ff8b7e;--on:#08201f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f191d;--card:#17252a;--fg:#e3eef0;--mute:#98b0b7;--line:#2d424a;--accent:#4fc3bd;--soft:#173b3d;--good:#6fd18e;--bad:#ff8b7e;--on:#08201f;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.6 var(--b)}
+*{box-sizing:border-box}
+main{max-width:780px;margin:auto;padding-block:32px 60px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font:600 2.1rem/1.15 var(--d);margin:0 0 8px;text-wrap:balance}
+h2{font:600 1.45rem/1.25 var(--d);margin:44px 0 6px}
+h3{font-size:1rem;margin:0 0 8px}
+p{margin:6px 0 12px;max-width:65ch}
+.mute{color:var(--mute);font-size:.9rem}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin:12px 0;min-width:0}
+pre{font:13px/1.55 var(--m);overflow-x:auto;background:var(--soft);padding:12px;border-radius:6px;margin:8px 0}
+code{font-family:var(--m);font-size:.9em}
+input,textarea,button{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 10px}
+input[type=text],textarea{width:100%}
+input[type=range]{width:100%;padding:0;accent-color:var(--accent)}
+button{cursor:pointer}
+button.go{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{font:13px var(--m);border:1px solid var(--line);border-radius:4px;padding:3px 7px;text-align:center}
+.chip small{display:block;color:var(--mute)}
+.chip.unk{border-color:var(--bad);color:var(--bad)}
+.chip.in{background:var(--soft);border-color:var(--accent)}
+.chip.tg{background:var(--accent);color:var(--on);border-color:var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}
+.num{font:500 1.35rem var(--m);font-variant-numeric:tabular-nums}
+.bar{display:grid;grid-template-columns:70px 1fr 56px;gap:8px;align-items:center;font:13px var(--m)}
+.bar i{display:block;height:14px;background:var(--accent);border-radius:2px;min-width:1px}
+table{border-collapse:collapse;margin:10px 0;font-size:13px;min-width:520px;width:100%}
+th,td{border:1px solid var(--line);padding:4px;text-align:left}
+td input{border:0;padding:4px;font-family:var(--m)}
+.q{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.q:first-child{border:0;margin:0;padding:0}
+.opt{display:block;width:100%;text-align:left;margin:5px 0}
+.opt.ok{border-color:var(--good);color:var(--good);font-weight:600}
+.opt.no{border-color:var(--bad);color:var(--bad)}
+.opt:disabled{cursor:default}
+.fb{font-size:.92rem;margin:6px 0 0}
+#score{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:8px 0;font:500 14px var(--m)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
+svg{width:100%;height:auto;display:block}
+svg text{fill:var(--mute);font:11px var(--m)}
+</style>
+<main>
+<h1>Next-word generation with an RNN</h1>
+<p>You will train an LSTM to predict the next word from the previous 20, using a Shakespeare corpus. Work through the five stations: play first, then answer. Run the real code in Google Colab with a GPU.</p>
+<p><label for="who">Your name</label><input type="text" id="who" placeholder="Name and ID"></p>
+<div id="score" aria-live="polite"></div>
+
+<h2>1. Load and tokenize</h2>
+<p>The text is lowercased and split into words and punctuation. Only the most common words get an id. Everything else becomes <code>&lt;unk&gt;</code> (id 0).</p>
+<pre>tokenize = lambda s: re.findall(r"[a-z']+|[.,!?;:]", s.lower())
+VOCAB, SEQ = 8000, 20
+itos = ["&lt;unk&gt;"] + [w for w, _ in Counter(words).most_common(VOCAB - 1)]</pre>
+<div class="box"><h3>Try the tokenizer</h3>
+<input type="text" id="tk" aria-label="Text to tokenize" value="To be, or not to be: that's the question! 42 Wi-Fi">
+<div class="chips" id="tkout"></div>
+<p class="mute">The ids here come from a tiny demo vocabulary built from a few lines of Hamlet, so they differ from your notebook. Red words are <code>&lt;unk&gt;</code>.</p></div>
+<div class="box" data-quiz="0"></div>
+
+<h2>2. Build training sequences</h2>
+<p>A window slides over the text. The words inside it are the input and the word right after it is the target. The last 10% of the text is kept for validation.</p>
+<pre>s = np.arange(0, len(a) - SEQ, step)
+X = np.stack([a[i:i+SEQ] for i in s]);  y = a[s + SEQ]</pre>
+<div class="box"><h3>Slide the window</h3>
+<label for="sq">Window size (SEQ): <b id="sqv"></b></label><input type="range" id="sq" min="2" max="8" value="4">
+<label for="st">Step: <b id="stv"></b></label><input type="range" id="st" min="1" max="4" value="1">
+<label for="ps">Window number: <b id="psv"></b></label><input type="range" id="ps" min="0" value="0">
+<div class="chips" id="win"></div>
+<p id="winfo"></p></div>
+<div class="box" data-quiz="1"></div>
+
+<h2>3. The model</h2>
+<pre>keras.Input(shape=(SEQ,)),
+layers.Embedding(VOCAB, 128),
+layers.LSTM(256),
+layers.Dropout(0.3),
+layers.Dense(VOCAB, activation="softmax")</pre>
+<div class="box"><h3>Count the parameters</h3>
+<p class="mute">Guess which layer is the largest before you move anything.</p>
+<div class="grid">
+<div><label for="V">VOCAB: <b id="Vv"></b></label><input type="range" id="V" min="1000" max="20000" step="1000" value="8000"></div>
+<div><label for="E">Embedding size: <b id="Ev"></b></label><input type="range" id="E" min="32" max="512" step="32" value="128"></div>
+<div><label for="U">LSTM units: <b id="Uv"></b></label><input type="range" id="U" min="64" max="512" step="64" value="256"></div></div>
+<div class="grid" id="params" style="margin-top:12px"></div>
+<p class="mute">Embedding = V×E. LSTM = 4×(U×(U+E)+U). Dense = U×V+V.</p></div>
+<div class="box" data-quiz="2"></div>
+
+<h2>4. Train and evaluate</h2>
+<p>Training stops when validation loss has not improved for <code>patience</code> epochs. Perplexity is <code>exp(loss)</code>: roughly how many words the model is hesitating between.</p>
+<pre>stop = keras.callbacks.EarlyStopping(patience=3, restore_best_weights=True)
+model.fit(X, y, validation_data=(Xv, yv), epochs=20, batch_size=256, callbacks=[stop])</pre>
+<div class="box"><h3>Where does training stop?</h3>
+<p class="mute">These curves are made up to show the idea. Yours will have different values.</p>
+<label for="pat">Patience: <b id="patv"></b></label><input type="range" id="pat" min="1" max="5" value="3">
+<svg id="chart" viewBox="0 0 600 220" role="img" aria-label="Training and validation loss by epoch"></svg>
+<p id="stopinfo"></p></div>
+<div class="box"><h3>Perplexity calculator</h3>
+<label for="L">Validation loss: <b id="Lv"></b></label><input type="range" id="L" min="1" max="9" step="0.1" value="5">
+<p>Perplexity = <span class="num" id="perp"></span></p></div>
+<div class="box" data-quiz="3"></div>
+
+<h2>5. Generate text</h2>
+<p>The model returns a probability for every word. Temperature reshapes those probabilities before one word is sampled.</p>
+<pre>logits = np.log(next_probs(text) + 1e-12) / temperature
+p = np.exp(logits - logits.max())
+p = p / p.sum()</pre>
+<div class="box"><h3>Turn the temperature</h3>
+<p>Seed: <code>"my lord, i"</code> <span class="mute">(example probabilities, not from a trained model)</span></p>
+<label for="T">Temperature: <b id="Tv"></b></label><input type="range" id="T" min="0.1" max="2" step="0.1" value="1">
+<div id="bars"></div>
+<p><button class="go" id="smp">Sample 10 words</button></p>
+<p id="samples" class="num" style="font-size:.95rem"></p></div>
+<div class="box" data-quiz="4"></div>
+
+<h2>Experiments: change the code and compare</h2>
+<p>Do experiment 1 and at least one of experiments 2 to 4. Change only one thing at a time, so you know what caused the difference. Write your prediction <b>before</b> you run.</p>
+<p>Add this helper after section 4. It reports the numbers you need for every model.</p>
+<pre>import time
+def run(name, model, X, y, Xv, yv):
+    model.compile(optimizer="adam", loss="sparse_categorical_crossentropy", metrics=["accuracy"])
+    stop = keras.callbacks.EarlyStopping(patience=3, restore_best_weights=True)
+    t = time.time()
+    h = model.fit(X, y, validation_data=(Xv, yv), epochs=20, batch_size=256, callbacks=[stop])
+    secs = time.time() - t
+    loss, acc = model.evaluate(Xv, yv, batch_size=512)
+    print(name, "| params", model.count_params(), "| epochs", len(h.history["loss"]),
+          "| seconds", round(secs), "| accuracy", round(acc, 3), "| perplexity", round(float(np.exp(loss)), 1))
+    return h</pre>
+<div id="exps"></div>
+
+<h2>More Colab tasks</h2>
+<p>Run the notebook, then record what you actually got. Your text is kept in this browser.</p>
+<div id="tasks"></div>
+<div class="box"><h3>Hand in</h3>
+<p>Copy your report and paste it where your instructor asked.</p>
+<button class="go" id="cp">Copy my report</button> <span id="cps" aria-live="polite"></span>
+<textarea id="rep" rows="8" hidden aria-label="Report"></textarea></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const store={get(){try{return JSON.parse(localStorage.getItem('rnnlab'))||{}}catch(e){return{}}},set(v){try{localStorage.setItem('rnnlab',JSON.stringify(v))}catch(e){}}};
+const S=store.get();S.a=S.a||{};S.t=S.t||{};
+$('who').value=S.who||'';$('who').oninput=e=>{S.who=e.target.value;store.set(S)};
+
+/* [question, options, correct index, explanation] */
+const Q=[
+[["Why is <code>&lt;unk&gt;</code> needed?",["To mark the end of a sentence","To stand for words outside the vocabulary","To remove punctuation"],1,"Only the 7,999 most common words get their own id. All other words share id 0."],
+["What does <code>tokenize(\"Wi-Fi 42\")</code> return?",["['wi-fi', '42']","['wi', 'fi']","['Wi', 'Fi', '42']"],1,"The text is lowercased. The hyphen and digits do not match the pattern, so they are dropped."]],
+[["With <code>step=1</code>, how many windows come from 1,000 tokens when SEQ = 20?",["1,000","980","50"],1,"Starts run from 0 to 979, so 1000 − 20 = 980."],
+["Why is validation the last 10% instead of random windows?",["It trains faster","Neighbouring windows overlap, so a random split would leak training text into validation","Keras requires it"],1,"With step 1, two neighbouring windows share 19 words."],
+["What does <code>keep = y != 0</code> remove?",["Samples whose target is &lt;unk&gt;","Every &lt;unk&gt; in the inputs","Punctuation targets"],0,"Only the target is checked. &lt;unk&gt; can still appear inside an input window."]],
+[["With the lab settings, which layer has the most parameters?",["Embedding","LSTM","Dense output"],2,"Dense has 256×8000+8000 = 2,056,000 of 3,474,240."],
+["Why <code>sparse_categorical_crossentropy</code>?",["Targets are integer ids, not one-hot vectors","The vocabulary has gaps","It adds dropout"],0,"It takes the id directly, so you do not build an 8,000-long one-hot vector per sample."],
+["What does <code>Dropout(0.3)</code> do?",["Drops 30% of the words in the corpus","Randomly zeroes 30% of the LSTM outputs during training","Removes 30% of the layers"],1,"It reduces overfitting and is switched off during prediction."]],
+[["Training loss keeps falling while validation loss rises. This is",["underfitting","overfitting","normal convergence"],1,"The model is memorising the training text."],
+["What does <code>restore_best_weights=True</code> do?",["Keeps the weights of the last epoch","Returns to the epoch with the lowest validation loss","Restarts training"],1,"The last epochs before stopping are worse, so they are discarded."],
+["A model that guesses uniformly over 8,000 words has perplexity",["about 9","8,000","100"],1,"The loss is ln(8000) ≈ 8.99 and exp of that is 8,000."]],
+[["A temperature near 0 makes the output",["more random","repetitive, almost always the top word","longer"],1,"Dividing by a small number sharpens the distribution."],
+["Why does <code>next_probs</code> set <code>p[0] = 0</code>?",["So &lt;unk&gt; is never generated","To remove the first word of the seed","To pad the input"],0,"The probabilities are then renormalised to sum to 1."],
+["The seed has 5 tokens and SEQ = 20. What happens?",["An error","15 zeros are added in front","The seed is repeated"],1,"The model always receives exactly 20 ids."]]];
+
+const total=Q.flat().length;
+function score(){let done=0,ok=0;Q.forEach((g,i)=>g.forEach((q,j)=>{const a=S.a[i+'-'+j];if(a!=null){done++;if(a===q[2])ok++}}));
+$('score').textContent=`Score ${ok} / ${total}   ·   answered ${done} / ${total}`;return ok}
+function quiz(){document.querySelectorAll('[data-quiz]').forEach(box=>{const i=+box.dataset.quiz;box.innerHTML='<h3>Check yourself</h3>';
+Q[i].forEach((q,j)=>{const k=i+'-'+j,d=document.createElement('div');d.className='q';d.innerHTML=`<div>${q[0]}</div>`;
+const fb=document.createElement('p');fb.className='fb';
+const bs=q[1].map((o,n)=>{const b=document.createElement('button');b.className='opt';b.innerHTML=o;b.onclick=()=>{S.a[k]=n;store.set(S);show();score()};d.appendChild(b);return b});
+function show(){const a=S.a[k];if(a==null)return;bs.forEach((b,n)=>{b.disabled=true;if(n===q[2])b.classList.add('ok');else if(n===a)b.classList.add('no')});fb.innerHTML=(a===q[2]?'Correct. ':'Not quite. ')+q[3]}
+d.appendChild(fb);box.appendChild(d);show()})});score()}
+quiz();
+
+const esc=s=>s.replace(/</g,'&lt;');
+const tok=s=>s.toLowerCase().match(/[a-z']+|[.,!?;:]/g)||[];
+const corpus=tok("To be, or not to be, that is the question: Whether 'tis nobler in the mind to suffer the slings and arrows of outrageous fortune, or to take arms against a sea of troubles and by opposing end them. To die, to sleep; no more;");
+const cnt=new Map();corpus.forEach(w=>cnt.set(w,(cnt.get(w)||0)+1));
+const itos=['<unk>',...[...cnt].sort((a,b)=>b[1]-a[1]).map(x=>x[0])];
+function tk(){$('tkout').innerHTML=tok($('tk').value).map(w=>{const i=Math.max(0,itos.indexOf(w));return`<span class="chip ${i?'':'unk'}">${esc(w)}<small>${i}</small></span>`}).join('')}
+$('tk').oninput=tk;tk();
+
+const line=tok("to be or not to be, that is the question: whether 'tis nobler");
+function win(){const n=+$('sq').value,s=+$('st').value,count=Math.ceil((line.length-n)/s);$('ps').max=count-1;
+const p=Math.min(+$('ps').value,count-1),a=p*s;
+$('sqv').textContent=n;$('stv').textContent=s;$('psv').textContent=`${p+1} of ${count}`;
+$('win').innerHTML=line.map((w,i)=>`<span class="chip ${i>=a&&i<a+n?'in':i===a+n?'tg':''}">${w}</span>`).join('');
+$('winfo').innerHTML=`Input: <code>${line.slice(a,a+n).join(' ')}</code><br>Target: <code>${line[a+n]}</code>`}
+['sq','st','ps'].forEach(i=>$(i).oninput=win);win();
+
+function params(){const V=+$('V').value,E=+$('E').value,U=+$('U').value;$('Vv').textContent=V;$('Ev').textContent=E;$('Uv').textContent=U;
+const r=[['Embedding',V*E],['LSTM',4*(U*(U+E)+U)],['Dense',U*V+V]];r.push(['Total',r.reduce((s,x)=>s+x[1],0)]);
+$('params').innerHTML=r.map(x=>`<div><div class="mute">${x[0]}</div><div class="num">${x[1].toLocaleString('en-US')}</div></div>`).join('')}
+['V','E','U'].forEach(i=>$(i).oninput=params);params();
+
+const tr=[6.3,5.7,5.35,5.1,4.9,4.72,4.56,4.42,4.29,4.17,4.06,3.96],va=[6.0,5.6,5.4,5.28,5.22,5.24,5.2,5.23,5.27,5.31,5.37,5.44];
+function chart(){const P=+$('pat').value;$('patv').textContent=P;let best=0,w=0,end=va.length-1;
+for(let i=1;i<va.length;i++){if(va[i]<va[best]){best=i;w=0}else if(++w>=P){end=i;break}}
+const x=i=>40+i*49,y=v=>20+(6.5-v)*60;
+const path=(d,c,dash)=>`<polyline fill="none" stroke="${c}" stroke-width="2.5" ${dash?'stroke-dasharray="6 4"':''} points="${d.slice(0,end+1).map((v,i)=>x(i)+','+y(v)).join(' ')}"/>`;
+let h='';[4,5,6].forEach(v=>h+=`<line x1="40" x2="580" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="22" y="${y(v)+4}">${v}</text>`);
+va.forEach((v,i)=>h+=`<text x="${x(i)}" y="214" text-anchor="middle">${i+1}</text>`);
+h+=path(tr,'var(--mute)',1)+path(va,'var(--accent)')+`<circle cx="${x(best)}" cy="${y(va[best])}" r="5" fill="var(--accent)"/><text x="420" y="20">dashed: train</text><text x="420" y="34">solid: validation</text>`;
+$('chart').innerHTML=h;
+$('stopinfo').textContent=`Training stops after epoch ${end+1}. The best epoch is ${best+1}, with validation loss ${va[best]}.`}
+$('pat').oninput=chart;chart();
+
+function perp(){const L=+$('L').value;$('Lv').textContent=L.toFixed(1);$('perp').textContent=Math.exp(L).toLocaleString('en-US',{maximumFractionDigits:1})}
+$('L').oninput=perp;perp();
+
+const words=['am','will','have','do','shall','know'],base=[.34,.22,.17,.12,.09,.06];let cur=[];
+function temp(){const T=+$('T').value;$('Tv').textContent=T.toFixed(1);const e=base.map(p=>Math.pow(p,1/T)),s=e.reduce((a,b)=>a+b);cur=e.map(v=>v/s);
+$('bars').innerHTML=cur.map((p,i)=>`<div class="bar"><span>${words[i]}</span><span><i style="width:${p*100}%"></i></span><span>${(p*100).toFixed(1)}%</span></div>`).join('');$('samples').textContent=''}
+$('T').oninput=temp;temp();
+$('smp').onclick=()=>{$('samples').textContent=Array.from({length:10},()=>{let r=Math.random(),i=0;while(i<5&&(r-=cur[i])>0)i++;return words[i]}).join(', ')};
+
+const T=[
+["A. Baseline","Run all cells. Report the number of tokens, the shapes of X and Xv, accuracy and perplexity."],
+["B. Overfitting","Paste or describe your loss curve. At which epoch was validation loss lowest?"],
+["C. Temperature","Generate with 0.5, 0.8 and 1.2. Paste one line from each and compare them."],
+["D. Reflect","The accuracy is low. Does that mean the model is useless? Explain."]];
+$('tasks').innerHTML=T.map((t,i)=>`<div class="box"><h3><label for="t${i}">${t[0]}</label></h3><p>${t[1]}</p><textarea id="t${i}" rows="3"></textarea></div>`).join('');
+T.forEach((t,i)=>{const el=$('t'+i);el.value=S.t[i]||'';el.oninput=()=>{S.t[i]=el.value;store.set(S)}});
+const X=[
+['1. LSTM vs GRU vs SimpleRNN','Does the type of recurrent layer matter?',`# change ONE line, then rebuild the model and call run()
+keras.utils.set_random_seed(42)
+model = keras.Sequential([
+    keras.Input(shape=(SEQ,)),
+    layers.Embedding(VOCAB, 128),
+    layers.LSTM(256),        # try: layers.GRU(256)  /  layers.SimpleRNN(256)
+    layers.Dropout(0.3),
+    layers.Dense(VOCAB, activation="softmax")])
+h = run("LSTM", model, X, y, Xv, yv)`,['LSTM','GRU','SimpleRNN'],'SimpleRNN has no fast GPU kernel, so it trains much more slowly.'],
+['2. SEQ = 5 vs SEQ = 20','How much context does the model need?',`SEQ = 5                     # was 20
+X, y = windows(ids[:cut], 1)      # rebuild the data
+Xv, yv = windows(ids[cut:], 1)
+keep, keep_v = y != 0, yv != 0
+X, y, Xv, yv = X[keep], y[keep], Xv[keep_v], yv[keep_v]
+# then build the model again and call run()`,['SEQ = 20','SEQ = 5'],'Set SEQ back to 20 and rebuild the data before the next experiment.'],
+['3. One LSTM layer vs two','Is a deeper model better?',`layers.Embedding(VOCAB, 128),
+layers.LSTM(256, return_sequences=True),   # new
+layers.LSTM(256),
+layers.Dropout(0.3),`,['1 layer','2 layers'],'Why does the first layer need return_sequences=True? Answer in your conclusion.'],
+['4. Dropout 0.0 vs 0.3','What does dropout change?',`layers.Dropout(0.0),        # was 0.3
+# after run(), plot both curves:
+plt.plot(h.history["loss"], label="train")
+plt.plot(h.history["val_loss"], label="validation"); plt.legend(); plt.show()`,['Dropout 0.3','Dropout 0.0'],'Look at the gap between training and validation loss.']];
+const cols=['Parameters','Epochs','Seconds','Accuracy','Perplexity'];
+$('exps').innerHTML=X.map((x,i)=>`<div class="box"><h3>Experiment ${x[0]}</h3><p>${x[1]}</p><pre>${x[2]}</pre><p class="mute">${x[4]}</p>
+<label for="p${i}">Your prediction: which wins, and why?</label><textarea id="p${i}" rows="2" data-k="p${i}"></textarea>
+<div style="overflow-x:auto"><table><tr><th>Model</th>${cols.map(c=>`<th>${c}</th>`).join('')}</tr>${x[3].map((m,r)=>`<tr><th>${m}</th>${cols.map((c,n)=>`<td><input type="text" inputmode="decimal" data-k="r${i}-${r}-${n}" id="r${i}-${r}-${n}" aria-label="${m} ${c}"></td>`).join('')}</tr>`).join('')}</table></div>
+<label for="c${i}">Conclusion: was your prediction right? Compare the numbers and one generated line from each.</label><textarea id="c${i}" rows="4" data-k="c${i}"></textarea></div>`).join('');
+document.querySelectorAll('[data-k]').forEach(el=>{const k=el.dataset.k;el.value=S.t[k]||'';el.oninput=()=>{S.t[k]=el.value;store.set(S)}});
+const expReport=()=>X.map((x,i)=>{const v=k=>$(k).value||'-';return `Experiment ${x[0]}\nPrediction: ${v('p'+i)}\nModel | ${cols.join(' | ')}\n${x[3].map((m,r)=>m+' | '+cols.map((c,n)=>v(`r${i}-${r}-${n}`)).join(' | ')).join('\n')}\nConclusion: ${v('c'+i)}\n`}).join('\n');
+
+$('cp').onclick=()=>{const text=`Next-word RNN lab\nName: ${$('who').value}\nQuiz score: ${score()} / ${total}\n\n`+expReport()+'\n'+T.map((t,i)=>`${t[0]}\n${$('t'+i).value||'(no answer)'}\n`).join('\n');
+const fail=()=>{const r=$('rep');r.hidden=false;r.value=text;r.select();$('cps').textContent='Select the text below and copy it.'};
+try{navigator.clipboard.writeText(text).then(()=>$('cps').textContent='Copied',fail)}catch(e){fail()}};
+</script>
